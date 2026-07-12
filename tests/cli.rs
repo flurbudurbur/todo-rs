@@ -135,6 +135,64 @@ fn done_rejects_bad_line_numbers() {
     assert_eq!(t.contents(), before);
 }
 
+// ---------- start ----------
+
+#[test]
+fn start_sets_start_metadata_preserving_priority_and_date() {
+    let t = Todo::with("(B) 2026-07-01 write report due:2026-07-20\n");
+    let (out, _, ok) = t.run(&["start", "1"]);
+    assert!(ok);
+    assert!(out.contains("Started task #1"));
+    assert_eq!(
+        t.contents(),
+        format!("(B) 2026-07-01 write report start:{TODAY} due:2026-07-20\n")
+    );
+}
+
+#[test]
+fn start_on_task_without_priority_or_date() {
+    let t = Todo::with("plain task no date\n");
+    let (_, _, ok) = t.run(&["start", "1"]);
+    assert!(ok);
+    assert_eq!(
+        t.contents(),
+        format!("plain task no date start:{TODAY}\n")
+    );
+}
+
+#[test]
+fn start_on_already_started_task_is_a_noop() {
+    let before = "2026-07-01 pay rent start:2026-07-05\n";
+    let t = Todo::with(before);
+    let (out, _, ok) = t.run(&["start", "1"]);
+    assert!(ok);
+    assert!(out.contains("already started"));
+    assert_eq!(t.contents(), before);
+}
+
+#[test]
+fn start_on_completed_task_fails() {
+    let before = "x 2026-07-05 2026-07-01 pay rent\n";
+    let t = Todo::with(before);
+    let (_, err, ok) = t.run(&["start", "1"]);
+    assert!(!ok);
+    assert!(err.contains("already completed"));
+    assert_eq!(t.contents(), before);
+}
+
+#[test]
+fn start_rejects_bad_line_numbers() {
+    let before = "task one\n\ntask two\n";
+    let t = Todo::with(before);
+
+    for bad in ["0", "2", "99", "abc"] {
+        let (_, err, ok) = t.run(&["start", bad]);
+        assert!(!ok, "start {bad} should fail");
+        assert!(err.contains("Usage: todo start"));
+    }
+    assert_eq!(t.contents(), before);
+}
+
 // ---------- list ----------
 
 #[test]
