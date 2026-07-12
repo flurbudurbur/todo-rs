@@ -2,7 +2,7 @@ use super::print_incomplete;
 use crate::parse::{extract_priority, find_metadata, insert_metadata, is_date_token};
 use crate::todo_file::{read_lines, today, todo_file_path, write_lines};
 
-pub fn cmd_start(args: &[String]) {
+pub fn cmd_start(line: Option<String>) {
     let path = todo_file_path();
     let mut lines = read_lines(&path);
 
@@ -11,7 +11,7 @@ pub fn cmd_start(args: &[String]) {
         std::process::exit(1);
     }
 
-    let n: usize = match args.first().and_then(|s| s.parse::<usize>().ok()) {
+    let n: usize = match line.as_deref().and_then(|s| s.parse::<usize>().ok()) {
         Some(n) if n >= 1 && n <= lines.len() && !lines[n - 1].trim().is_empty() => n,
         _ => {
             eprintln!("Usage: todo start <line-number>\n");

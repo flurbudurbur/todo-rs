@@ -10,28 +10,39 @@ static COUNTER: AtomicU32 = AtomicU32::new(0);
 /// Pinned via the TODO_TODAY override so tests can't flake at midnight.
 const TODAY: &str = "2026-07-11";
 
+fn scratch_dir(label: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "todo-cli-test-{label}-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Local-mode harness: runs the binary in a scratch cwd with its own
+/// (empty, config-less) XDG dirs, so it always resolves ./todo.txt.
 struct Todo {
+    dir: PathBuf,
     file: PathBuf,
 }
 
 impl Todo {
     fn with(contents: &str) -> Self {
-        let file = std::env::temp_dir().join(format!(
-            "todo-cli-test-{}-{}.txt",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
+        let dir = scratch_dir("local");
+        let file = dir.join("todo.txt");
         fs::write(&file, contents).unwrap();
-        Todo { file }
+        Todo { dir, file }
     }
 
-    /// Runs the binary with TODO_FILE pointing at the scratch file.
     /// Returns (stdout, stderr, success).
     fn run(&self, args: &[&str]) -> (String, String, bool) {
         let out = Command::new(env!("CARGO_BIN_EXE_todo"))
             .args(args)
-            .env("TODO_FILE", &self.file)
+            .current_dir(&self.dir)
             .env("TODO_TODAY", TODAY)
+            .env("XDG_CONFIG_HOME", self.dir.join("xdg-config"))
+            .env("XDG_DATA_HOME", self.dir.join("xdg-data"))
             .output()
             .expect("failed to run todo binary");
         (
@@ -48,21 +59,21 @@ impl Todo {
 
 impl Drop for Todo {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.file);
+        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 
 // ---------- add ----------
 
 #[test]
-fn add_prepends_creation_date_and_start_metadata() {
+fn add_prepends_creation_date() {
     let t = Todo::with("");
     let (out, _, ok) = t.run(&["add", "(A)", "write report", "+Work"]);
     assert!(ok);
     assert!(out.contains("Added task #1"));
     assert_eq!(
         t.contents(),
-        format!("(A) {TODAY} write report +Work start:{TODAY}\n")
+        format!("(A) {TODAY} write report +Work\n")
     );
 }
 
@@ -74,20 +85,44 @@ fn add_leaves_urls_and_times_intact() {
     assert_eq!(
         t.contents(),
         format!(
-            "{TODAY} read https://example.com/guide start:{TODAY}\n\
-             {TODAY} Meet Bob at 14:00 start:{TODAY}\n"
+            "{TODAY} read https://example.com/guide\n\
+             {TODAY} Meet Bob at 14:00\n"
         )
     );
 }
 
 #[test]
-fn add_places_start_before_existing_metadata() {
+fn add_preserves_explicit_metadata() {
     let t = Todo::with("");
     t.run(&["add", "pay rent due:2026-07-31"]);
     assert_eq!(
         t.contents(),
-        format!("{TODAY} pay rent start:{TODAY} due:2026-07-31\n")
+        format!("{TODAY} pay rent due:2026-07-31\n")
     );
+}
+
+#[test]
+fn add_started_flag_sets_start_metadata() {
+    let t = Todo::with("");
+    t.run(&["add", "--started", "call bob"]);
+    assert_eq!(t.contents(), format!("{TODAY} call bob start:{TODAY}\n"));
+}
+
+#[test]
+fn add_started_short_flag_sets_start_metadata() {
+    let t = Todo::with("");
+    t.run(&["add", "-s", "(A)", "call bob"]);
+    assert_eq!(
+        t.contents(),
+        format!("(A) {TODAY} call bob start:{TODAY}\n")
+    );
+}
+
+#[test]
+fn add_started_flag_can_appear_after_description() {
+    let t = Todo::with("");
+    t.run(&["add", "call bob", "-s"]);
+    assert_eq!(t.contents(), format!("{TODAY} call bob start:{TODAY}\n"));
 }
 
 #[test]
@@ -297,4 +332,234 @@ fn unknown_command_fails() {
     let (_, err, ok) = t.run(&["bogus"]);
     assert!(!ok);
     assert!(err.contains("Unknown command"));
+}
+
+// ---------- help ----------
+
+#[test]
+fn help_with_no_argument_shows_general_help() {
+    let t = Todo::with("");
+    let (out, _, ok) = t.run(&["help"]);
+    assert!(ok);
+    assert!(out.contains("todo — a todo.txt client"));
+    assert!(out.contains("todo add"));
+    assert!(out.contains("todo done"));
+}
+
+#[test]
+fn help_add_shows_detailed_help() {
+    let t = Todo::with("");
+    let (out, _, ok) = t.run(&["help", "add"]);
+    assert!(ok);
+    assert!(out.contains("todo add"));
+    assert!(out.contains("Add a new task"));
+    assert!(out.contains("-s, --started"));
+    assert!(!out.contains("todo done <line-number>     Mark a task as completed"));
+}
+
+#[test]
+fn help_done_shows_detailed_help() {
+    let t = Todo::with("");
+    let (out, _, ok) = t.run(&["help", "done"]);
+    assert!(ok);
+    assert!(out.contains("todo done"));
+    assert!(out.contains("Mark a task as completed"));
+}
+
+#[test]
+fn help_start_shows_detailed_help() {
+    let t = Todo::with("");
+    let (out, _, ok) = t.run(&["help", "start"]);
+    assert!(ok);
+    assert!(out.contains("todo start"));
+    assert!(out.contains("Set the start date"));
+}
+
+#[test]
+fn help_list_shows_detailed_help_with_filters() {
+    let t = Todo::with("");
+    let (out, _, ok) = t.run(&["help", "list"]);
+    assert!(ok);
+    assert!(out.contains("todo list"));
+    assert!(out.contains("+Project"));
+    assert!(out.contains("@context"));
+}
+
+#[test]
+fn help_sort_shows_detailed_help() {
+    let t = Todo::with("");
+    let (out, _, ok) = t.run(&["help", "sort"]);
+    assert!(ok);
+    assert!(out.contains("todo sort"));
+    assert!(out.contains("canonical order"));
+}
+
+#[test]
+fn help_unknown_command_fails_with_hint() {
+    let t = Todo::with("");
+    let (_, err, ok) = t.run(&["help", "bogus"]);
+    assert!(!ok);
+    assert!(err.contains("Unknown command: bogus"));
+}
+
+// ---------- xdg config ----------
+
+#[test]
+fn no_config_file_defaults_to_local_todo_txt() {
+    let dir = scratch_dir("xdg-nolocal");
+    let cwd = dir.join("cwd");
+    fs::create_dir_all(&cwd).unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_todo"))
+        .args(["add", "buy milk"])
+        .current_dir(&cwd)
+        .env("TODO_TODAY", TODAY)
+        .env("XDG_CONFIG_HOME", dir.join("xdg-config"))
+        .env("XDG_DATA_HOME", dir.join("xdg-data"))
+        .output()
+        .expect("failed to run todo binary");
+    assert!(out.status.success());
+    assert_eq!(
+        fs::read_to_string(cwd.join("todo.txt")).unwrap(),
+        format!("{TODAY} buy milk\n")
+    );
+    assert!(!dir.join("xdg-data").join("todo").join("todo.txt").exists());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn use_global_todo_false_keeps_local_todo_txt() {
+    let dir = scratch_dir("xdg-false");
+    let cwd = dir.join("cwd");
+    let config_home = dir.join("xdg-config");
+    fs::create_dir_all(&cwd).unwrap();
+    fs::create_dir_all(config_home.join("todo")).unwrap();
+    fs::write(
+        config_home.join("todo").join("todo.conf"),
+        "use_global_todo: false\n",
+    )
+    .unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_todo"))
+        .args(["add", "buy milk"])
+        .current_dir(&cwd)
+        .env("TODO_TODAY", TODAY)
+        .env("XDG_CONFIG_HOME", &config_home)
+        .env("XDG_DATA_HOME", dir.join("xdg-data"))
+        .output()
+        .expect("failed to run todo binary");
+    assert!(out.status.success());
+    assert_eq!(
+        fs::read_to_string(cwd.join("todo.txt")).unwrap(),
+        format!("{TODAY} buy milk\n")
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn use_global_todo_true_writes_to_xdg_data_home() {
+    let dir = scratch_dir("xdg-true");
+    let cwd = dir.join("cwd");
+    let config_home = dir.join("xdg-config");
+    let data_home = dir.join("xdg-data");
+    fs::create_dir_all(&cwd).unwrap();
+    fs::create_dir_all(config_home.join("todo")).unwrap();
+    fs::write(
+        config_home.join("todo").join("todo.conf"),
+        "use_global_todo: true\n",
+    )
+    .unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_todo"))
+        .args(["add", "buy milk"])
+        .current_dir(&cwd)
+        .env("TODO_TODAY", TODAY)
+        .env("XDG_CONFIG_HOME", &config_home)
+        .env("XDG_DATA_HOME", &data_home)
+        .output()
+        .expect("failed to run todo binary");
+    assert!(out.status.success());
+    assert_eq!(
+        fs::read_to_string(data_home.join("todo").join("todo.txt")).unwrap(),
+        format!("{TODAY} buy milk\n")
+    );
+    assert!(!cwd.join("todo.txt").exists());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unset_xdg_vars_default_to_home_dot_config_and_dot_local_share() {
+    let dir = scratch_dir("xdg-unset");
+    let home = dir.join("home");
+    let cwd = dir.join("cwd");
+    fs::create_dir_all(home.join(".config").join("todo")).unwrap();
+    fs::create_dir_all(&cwd).unwrap();
+    fs::write(
+        home.join(".config").join("todo").join("todo.conf"),
+        "use_global_todo: true\n",
+    )
+    .unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_todo"))
+        .args(["add", "buy milk"])
+        .current_dir(&cwd)
+        .env("TODO_TODAY", TODAY)
+        .env("HOME", &home)
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("XDG_DATA_HOME")
+        .output()
+        .expect("failed to run todo binary");
+    assert!(out.status.success());
+    assert_eq!(
+        fs::read_to_string(
+            home.join(".local")
+                .join("share")
+                .join("todo")
+                .join("todo.txt")
+        )
+        .unwrap(),
+        format!("{TODAY} buy milk\n")
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn empty_xdg_vars_default_to_home_dot_config_and_dot_local_share() {
+    let dir = scratch_dir("xdg-empty");
+    let home = dir.join("home");
+    let cwd = dir.join("cwd");
+    fs::create_dir_all(home.join(".config").join("todo")).unwrap();
+    fs::create_dir_all(&cwd).unwrap();
+    fs::write(
+        home.join(".config").join("todo").join("todo.conf"),
+        "use_global_todo: true\n",
+    )
+    .unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_todo"))
+        .args(["add", "buy milk"])
+        .current_dir(&cwd)
+        .env("TODO_TODAY", TODAY)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", "")
+        .env("XDG_DATA_HOME", "")
+        .output()
+        .expect("failed to run todo binary");
+    assert!(out.status.success());
+    assert_eq!(
+        fs::read_to_string(
+            home.join(".local")
+                .join("share")
+                .join("todo")
+                .join("todo.txt")
+        )
+        .unwrap(),
+        format!("{TODAY} buy milk\n")
+    );
+
+    let _ = fs::remove_dir_all(&dir);
 }

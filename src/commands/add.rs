@@ -1,10 +1,10 @@
-use crate::parse::{extract_priority, find_metadata, insert_metadata};
+use crate::parse::{extract_priority, insert_metadata};
 use crate::todo_file::{read_lines, today, todo_file_path, write_lines};
 
-pub fn cmd_add(args: &[String]) {
-    let raw = args.join(" ").trim().to_string();
+pub fn cmd_add(text: &[String], started: bool) {
+    let raw = text.join(" ").trim().to_string();
     if raw.is_empty() {
-        eprintln!("Usage: todo add [(A)] <task description> [+Project] [@context] [key:value]");
+        eprintln!("Usage: todo add [(A)] <task description> [+Project] [@context] [key:value] [-s|--started]");
         std::process::exit(1);
     }
 
@@ -12,7 +12,7 @@ pub fn cmd_add(args: &[String]) {
     let today = today();
 
     let mut desc = rest.trim().to_string();
-    if find_metadata(&desc, "start").is_none() {
+    if started {
         desc = insert_metadata(&desc, &format!("start:{today}"));
     }
 

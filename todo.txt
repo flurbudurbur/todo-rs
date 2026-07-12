@@ -1,7 +1,7 @@
-2026-07-12 todo add command should not immediately set the start KV start:2026-07-12
+x 2026-07-12 2026-07-12 todo add command should not immediately set the start KV start:2026-07-12
 x 2026-07-12 2026-07-12 Create a todo start <line num> command start:2026-07-12
 2026-07-12 The 'todo add' command should be able to take a priority and be handled appropriately. start:2026-07-12 ctx:"there's no way currently to set priority"
-2026-07-12 the 'todo add' command should accept a --started (or -s for short) flag which marks the todo as already started start:2026-07-12
+x 2026-07-12 2026-07-12 the 'todo add' command should accept a --started (or -s for short) flag which marks the todo as already started start:2026-07-12
 2026-07-12 invoking the todo add command in a place where no todo.txt exists should prompt the user for confirmation, and if accepted a new todo file is created. start:2026-07-12
 2026-07-12 there needs to be a flag for -f/--file through which you can pass a filepath for a directory or todo.txt directly which you want to target start:2026-07-12
-2026-07-12 there needs to be an XDG config file for todo-rs which sets a default value for using global or local todo.txt. start:2026-07-12 ctx:"the local would be in-place and the global would be in the dedicated XDG store for todo.txt"
+x 2026-07-12 2026-07-12 there needs to be an XDG config file for todo-rs which sets a default value for using global or local todo.txt. start:2026-07-12 ctx:"the local would be in-place and the global would be in the dedicated XDG store for todo.txt"

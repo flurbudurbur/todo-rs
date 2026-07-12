@@ -3,23 +3,15 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
+use crate::config;
 use crate::parse::is_date_token;
 
 pub fn todo_file_path() -> PathBuf {
-    if let Ok(p) = env::var("TODO_FILE") {
-        return PathBuf::from(p);
+    if config::use_global_todo() {
+        config::data_file_path()
+    } else {
+        PathBuf::from("todo.txt")
     }
-    let cwd_file = PathBuf::from("todo.txt");
-    if cwd_file.exists() {
-        return cwd_file;
-    }
-    if let Ok(home) = env::var("HOME") {
-        let home_file = PathBuf::from(home).join("todo.txt");
-        if home_file.exists() {
-            return home_file;
-        }
-    }
-    cwd_file
 }
 
 pub fn read_lines(path: &PathBuf) -> Vec<String> {
@@ -30,6 +22,11 @@ pub fn read_lines(path: &PathBuf) -> Vec<String> {
 }
 
 pub fn write_lines(path: &PathBuf, lines: &[String]) {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = fs::create_dir_all(parent);
+    }
     let mut contents = lines.join("\n");
     if !lines.is_empty() {
         contents.push('\n');
